@@ -1,4 +1,4 @@
-# Sourced library. Callers must set $VM_NAME before invoking prlkey.
+# Sourced library. Set $VM_NAME, or leave it unset when exactly one VM is running.
 
 # Canonical Parallels keycode table — reproduce in full, never trim.
 prl_key_map() {
@@ -205,12 +205,92 @@ prlkey_keycode() {
     esac
 }
 
+# Maps a printable ASCII character (US QWERTY) to prlkey_char_key and prlkey_char_shift.
+prlkey_char_map() {
+    prlkey_char_shift=0
+    prlkey_char_key=''
+    case "$1" in
+        a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|t|u|v|w|x|y|z)
+            prlkey_char_key="PRL_KEY_$(printf '%s' "$1" | LC_ALL=C tr '[:lower:]' '[:upper:]')" ;;
+        A|B|C|D|E|F|G|H|I|J|K|L|M|N|O|P|Q|R|S|T|U|V|W|X|Y|Z)
+            prlkey_char_shift=1; prlkey_char_key="PRL_KEY_$1" ;;
+        0|1|2|3|4|5|6|7|8|9)
+            prlkey_char_key="PRL_KEY_$1" ;;
+        ' ') prlkey_char_key=PRL_KEY_SPACE ;;
+        '-') prlkey_char_key=PRL_KEY_MINUS ;;
+        '=') prlkey_char_key=PRL_KEY_EQUAL ;;
+        '[') prlkey_char_key=PRL_KEY_LEFT_BRACKET ;;
+        ']') prlkey_char_key=PRL_KEY_RIGHT_BRACKET ;;
+        "\\") prlkey_char_key=PRL_KEY_BACKSLASH ;;
+        ';') prlkey_char_key=PRL_KEY_SEMICOLON ;;
+        "'") prlkey_char_key=PRL_KEY_QUOTE ;;
+        '`') prlkey_char_key=PRL_KEY_TILDA ;;
+        ',') prlkey_char_key=PRL_KEY_COMMA ;;
+        '.') prlkey_char_key=PRL_KEY_DOT ;;
+        '/') prlkey_char_key=PRL_KEY_SLASH ;;
+        '!') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_1 ;;
+        '@') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_2 ;;
+        '#') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_3 ;;
+        '$') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_4 ;;
+        '%') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_5 ;;
+        '^') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_6 ;;
+        '&') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_7 ;;
+        '*') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_8 ;;
+        '(') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_9 ;;
+        ')') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_0 ;;
+        '_') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_MINUS ;;
+        '+') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_EQUAL ;;
+        '{') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_LEFT_BRACKET ;;
+        '}') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_RIGHT_BRACKET ;;
+        '|') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_BACKSLASH ;;
+        ':') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_SEMICOLON ;;
+        '"') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_QUOTE ;;
+        '~') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_TILDA ;;
+        '<') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_COMMA ;;
+        '>') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_DOT ;;
+        '?') prlkey_char_shift=1; prlkey_char_key=PRL_KEY_SLASH ;;
+        *)   return 1 ;;
+    esac
+}
+
+prlkey_append_event() {
+    if [ -n "${2:-}" ]; then
+        json="${json}${separator}{\"key\":${1},\"event\":\"${2}\",\"delay\":${delay}}"
+    else
+        json="${json}${separator}{\"key\":${1},\"delay\":${delay}}"
+    fi
+    separator=','
+}
+
+prlkey_resolve_vm() {
+    if [ -n "${VM_NAME:-}" ]; then
+        prlkey_vm=$VM_NAME
+        return 0
+    fi
+    prlkey_running=$(prlctl list -o name --no-header) || return 1
+    if [ -z "$prlkey_running" ]; then
+        echo "prlkey: VM_NAME is not set and no VM is running" >&2
+        return 1
+    fi
+    case "$prlkey_running" in
+        *'
+'*)
+            echo "prlkey: VM_NAME is not set and multiple VMs are running:" >&2
+            printf '%s\n' "$prlkey_running" >&2
+            return 1
+            ;;
+    esac
+    prlkey_vm=$prlkey_running
+}
+
 # Grammar and key names: see README.
 prlkey() {
     [ $# -gt 0 ] || return 0
     json='['
     separator=''
     delay=100
+    prlkey_shift_held=0
+    prlkey_shift_code=''
     while [ $# -gt 0 ]; do
         token=$1
         shift
@@ -229,7 +309,43 @@ prlkey() {
                     return 1
                 }
                 shift
-                json="${json}${separator}{\"key\":${code},\"event\":\"${token}\",\"delay\":${delay}}"
+                if [ "$keycode" = "PRL_KEY_LEFT_SHIFT" ]; then
+                    if [ "$token" = "press" ]; then
+                        prlkey_shift_held=1
+                    else
+                        prlkey_shift_held=0
+                    fi
+                fi
+                prlkey_append_event "$code" "$token"
+                ;;
+            string)
+                [ $# -gt 0 ] || {
+                    echo "prlkey: '$token' needs a string" >&2
+                    return 1
+                }
+                prlkey_str=$1
+                shift
+                while [ -n "$prlkey_str" ]; do
+                    prlkey_rest=${prlkey_str#?}
+                    prlkey_ch=${prlkey_str%"$prlkey_rest"}
+                    prlkey_str=$prlkey_rest
+                    prlkey_char_map "$prlkey_ch" || {
+                        echo "prlkey: unsupported character '$prlkey_ch' in string" >&2
+                        return 1
+                    }
+                    code=$(prl_key_map "$prlkey_char_key") || {
+                        echo "prlkey: unknown key '$prlkey_char_key'" >&2
+                        return 1
+                    }
+                    if [ "$prlkey_char_shift" -eq 1 ] && [ "$prlkey_shift_held" -eq 0 ]; then
+                        [ -n "$prlkey_shift_code" ] || prlkey_shift_code=$(prl_key_map PRL_KEY_LEFT_SHIFT)
+                        prlkey_append_event "$prlkey_shift_code" press
+                        prlkey_append_event "$code"
+                        prlkey_append_event "$prlkey_shift_code" release
+                    else
+                        prlkey_append_event "$code"
+                    fi
+                done
                 ;;
             *)
                 keycode=$(prlkey_keycode "$token") || {
@@ -240,12 +356,13 @@ prlkey() {
                     echo "prlkey: unknown key '$keycode'" >&2
                     return 1
                 }
-                json="${json}${separator}{\"key\":${code},\"delay\":${delay}}"
+                prlkey_append_event "$code"
                 ;;
         esac
-        separator=','
     done
-    printf '%s]' "$json" | prlctl send-key-event "$VM_NAME" -j
+    [ -n "$separator" ] || return 0
+    prlkey_resolve_vm || return 1
+    printf '%s]' "$json" | prlctl send-key-event "$prlkey_vm" -j
     sleep 2
 }
 

@@ -16,10 +16,11 @@ The raw interface is low level: Parallels keycodes only, no text, no aliases, la
 
 ## The `prlkey` function
 
-Source `prlkey-lib.sh`, set `$VM_NAME`, then call `prlkey` with a stream of tokens:
+Source `prlkey-lib.sh`, set `$VM_NAME` (or omit it when exactly one VM is running), then call `prlkey` with a stream of tokens:
 
 - `press <KEY>` — press and hold
 - `release <KEY>` — release
+- `string <TEXT>` — type printable ASCII characters using a US QWERTY key mapping, wrapping shifted characters in `press LEFT_SHIFT` / `release LEFT_SHIFT`
 - `<KEY>` — tap (press + release)
 
 Keys are `PRL_KEY_*` names or their prefix-stripped form (`PRL_KEY_ENTER` or `ENTER`). No aliases: no `SHIFT` (use `LEFT_SHIFT`), no `CMD` (use `LEFT_WIN`), no `/` (use `SLASH`).
@@ -30,8 +31,10 @@ Modifiers are keys — `press` and `release` them like any other. Held modifiers
 # vim exit: hold LEFT_SHIFT across both Zs
 prlkey press LEFT_SHIFT Z Z release LEFT_SHIFT
 
-# Password1!
+# Password1! (explicit events, or via string)
 prlkey press LEFT_SHIFT P release LEFT_SHIFT A S S W O R D 1 press LEFT_SHIFT 1 release LEFT_SHIFT
+prlkey string "Password1!"
+prlkey string "Password1!" ENTER
 
 # cmd-shift-Q - ⌘⇧Q - Log Out on a Mac
 prlkey press LEFT_WIN press LEFT_SHIFT Q release LEFT_SHIFT release LEFT_WIN
